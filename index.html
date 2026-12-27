@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>เกมจังหวะ 2 ปุ่ม</title>
+<style>
+:root{color-scheme:dark;--bg:#1d1836;--lane:#2a2350;--a:#ff6b6b;--b:#3fd8c4;--tx:#f6f2ff}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;display:grid;grid-template-columns:1fr 280px;gap:16px}
+h1{grid-column:1/-1;margin:0;font-size:1.5rem}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid #6b60a8;background:var(--lane);color:inherit}
+button{cursor:pointer}
+#url{flex:1;min-width:0}
+#video{aspect-ratio:16/9;background:#000}
+#video iframe{width:100%;height:100%}
+canvas{width:100%;height:520px;background:var(--lane);border-radius:12px;touch-action:none}
+#score{font-size:1.25rem;font-variant-numeric:tabular-nums}
+@media(max-width:640px){main{grid-template-columns:1fr}canvas{height:380px}}
+</style>
+</head>
+<body>
+<main>
+<h1>เกมจังหวะ 2 ปุ่ม</h1>
+<section>
+  <div class="row"><input id="url" aria-label="ลิงก์ YouTube" placeholder="วางลิงก์ YouTube"><button id="load">โหลดเพลง</button></div>
+  <div id="video"><div id="player"></div></div>
+  <div class="row"><button id="rec">อัดโน้ต</button><button id="play">เล่น</button><button id="stop">หยุด (Esc)</button></div>
+  <div class="row">ปุ่ม <button id="k0"></button><button id="k1"></button>
+    <label>offset (ms) <input id="off" type="number" step="10" value="0" style="width:90px"></label></div>
+  <div id="score"></div>
+  <p id="msg">วางลิงก์แล้วกด “โหลดเพลง” จากนั้นกด “อัดโน้ต” และเคาะตามจังหวะ</p>
+</section>
+<canvas id="c" width="280" height="520"></canvas>
+</main>
+<script>
+const $=id=>document.getElementById(id), cv=$('c'), g=cv.getContext('2d');
+let player, ready=false, vid='', mode='', notes=[], keys=['KeyF','KeyJ'], binding=-1;
+let score=0, combo=0, judge='', flash=[0,0], base=0, at=0;
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+keys=store.get('keys')||keys;
+const say=t=>$('msg').textContent=t;
+const label=()=>keys.forEach((k,i)=>$('k'+i).textContent=k.replace(/^(Key|Digit)/,''));
+label();
+
+const api=document.createElement('script');
+api.src='https://www.youtube.com/iframe_api';
+api.onerror=()=>say('โหลด YouTube ไม่ได้ ตรวจอินเทอร์เน็ตหรือตัวบล็อกโฆษณา');
+document.head.append(api);
+window.onYouTubeIframeAPIReady=()=>{
+  player=new YT.Player('player',{playerVars:{disablekb:1,playsinline:1,rel:0},events:{
+    onReady:()=>ready=true,
+    onStateChange:e=>{if(e.data===0&&mode)stop()},
+    onError:e=>{mode='';say([101,150].includes(e.data)?'เจ้าของวิดีโอไม่ให้ฝัง ลองลิงก์อื่น':'เล่นวิดีโอนี้ไม่ได้ (รหัส '+e.data+') ถ้าเปิดไฟล์ตรง ๆ ให้เปิดผ่าน localhost')}
+  }});
+};
+
+$('load').onclick=()=>{
+  const m=$('url').value.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([\w-]{11})/);
+  if(!m)return say('ลิงก์ไม่ถูกต้อง');
+  if(!ready)return say('ตัวเล่นยังไม่พร้อม รอสักครู่แล้วกดใหม่');
+  stop(); vid=m[1]; notes=store.get('n:'+vid)||[];
+  player.cueVideoById(vid);
+  say(notes.length?'มีโน้ตที่อัดไว้ '+notes.length+' ตัว กด “เล่น” ได้เลย':'ยังไม่มีโน้ต กด “อัดโน้ต”');
+};
+
+function start(m){
+  if(!vid)return say('โหลดเพลงก่อน');
+  if(m==='play'&&!notes.length)return say('ยังไม่มีโน้ต กด “อัดโน้ต” ก่อน');
+  if(mode)stop();
+  mode=m; score=combo=0; judge=''; base=at=0;
+  if(m==='rec')notes=[]; else notes.forEach(n=>n.done=false);
+  document.activeElement.blur();
+  $('video').style.pointerEvents='none';
+  player.seekTo(0,true); player.playVideo();
+  say(m==='rec'?'กำลังอัด เคาะตามจังหวะ จบแล้วกด Esc':'กำลังเล่น');
+}
+function stop(){
+  if(mode==='rec'&&notes.length){
+    store.set('n:'+vid,notes.map(n=>({t:n.t,l:n.l})));
+    say('บันทึกแล้ว '+notes.length+' โน้ต กด “เล่น” ได้เลย');
+  } else if(mode==='play')say('จบรอบ ได้ '+score+' คะแนน');
+  mode=''; $('video').style.pointerEvents='';
+  if(ready&&vid)player.pauseVideo();
+}
+$('rec').onclick=()=>start('rec');
+$('play').onclick=()=>start('play');
+$('stop').onclick=stop;
+
+// เวลาจาก YouTube อัปเดตเป็นช่วง จึงประมาณเวลาระหว่างช่วงให้ลื่น
+function now(){
+  if(!ready||!player.getCurrentTime)return 0;
+  const t=player.getCurrentTime(), p=performance.now();
+  if(t!==base||player.getPlayerState()!==1){base=t;at=p}
+  return base+Math.min((p-at)/1000,.5);
+}
+const offset=()=>(Number($('off').value)||0)/1000;
+
+function hit(l){
+  flash[l]=performance.now();
+  if(!mode||player.getPlayerState()!==1)return;
+  const t=now()-offset();
+  if(mode==='rec'){notes.push({t,l});return}
+  const n=notes.find(n=>!n.done&&n.l===l&&Math.abs(n.t-t)<.15);
+  if(!n)return;
+  n.done=true; combo++;
+  const good=Math.abs(n.t-t)<.07;
+  judge=good?'เป๊ะ':'ดี'; score+=good?300:100;
+}
+
+addEventListener('keydown',e=>{
+  if(binding>=0){
+    e.preventDefault();
+    if(e.code!=='Escape'&&e.code!==keys[1-binding])keys[binding]=e.code;
+    binding=-1; store.set('keys',keys); label(); return;
+  }
+  if(e.code==='Escape')return stop();
+  if(e.target.tagName==='INPUT'||e.repeat)return;
+  const l=keys.indexOf(e.code);
+  if(l>=0){e.preventDefault();hit(l)}
+});
+[0,1].forEach(i=>$('k'+i).onclick=e=>{binding=i;e.target.textContent='กดปุ่มใหม่'});
+cv.onpointerdown=e=>hit(e.offsetX<cv.clientWidth/2?0:1);
+
+(function draw(){
+  const t=now()-offset(), y0=450, col=['#ff6b6b','#3fd8c4'];
+  g.clearRect(0,0,280,520);
+  [0,1].forEach(l=>{
+    g.fillStyle=col[l];
+    g.globalAlpha=performance.now()-flash[l]<100?.9:.25;
+    g.fillRect(l*140+10,y0-14,120,28);
+  });
+  g.globalAlpha=1;
+  if(mode==='play')for(const n of notes){
+    if(n.done)continue;
+    if(t-n.t>.15){n.done=true;combo=0;judge='พลาด';continue}
+    const y=y0-(n.t-t)*320;
+    if(y>-20){g.fillStyle=col[n.l];g.fillRect(n.l*140+14,y-11,112,22)}
+  }
+  $('score').textContent=mode==='rec'?'อัดแล้ว '+notes.length+' โน้ต':'คะแนน '+score+'  คอมโบ '+combo+'  '+judge;
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
